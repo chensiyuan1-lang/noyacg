@@ -52,13 +52,15 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
     // region 通用
 
+    override fun headersBuilder(): Headers.Builder = super.headersBuilder()
+        .set("User-Agent", UA)
+        .set("Referer", "$baseUrl/")
+        .set("Origin", baseUrl)
+
     private fun adultMode(): String = preferences.getString(PREF_ADULT, "both") ?: "both"
 
     private fun apiHeaders(): Headers {
-        val builder = Headers.Builder()
-            .set("User-Agent", UA)
-            .set("Referer", "$baseUrl/")
-            .set("Origin", baseUrl)
+        val builder = headers.newBuilder()
             .add("Accept", "application/json, text/plain, */*")
             .add("allow-adult", adultMode())
         preferences.getString(PREF_COOKIE, "").orEmpty().trim().takeIf { it.isNotEmpty() }?.let {
@@ -303,6 +305,13 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     override fun pageListParse(response: Response): List<Page> = throw UnsupportedOperationException("不使用")
 
     override fun imageUrlParse(response: Response): String = response.request.url.toString()
+
+    // img.noymanga.com 会校验 Referer，缺了直接 403
+    override fun imageRequest(page: Page): Request = Request.Builder()
+        .url(page.url)
+        .tag(page)
+        .headers(headers)
+        .build()
 
     override fun fetchPopularManga(page: Int): Observable<MangasPage> = Observable.fromCallable {
         leaderboardPage(page, preferences.getString(PREF_LEADERBOARD, "day") ?: "day")
