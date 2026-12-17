@@ -20,7 +20,6 @@ jobs:
           SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           echo "sdk.dir=$SDK" > local.properties
           SM=$(find "$SDK" -name sdkmanager -type f | head -1)
-          echo "sdkmanager: $SM"
           yes | "$SM" --licenses > /dev/null 2>&1 || true
           "$SM" "platforms;android-34" "build-tools;34.0.0" > /dev/null 2>&1 || true
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
@@ -33,12 +32,41 @@ jobs:
       - name: Assemble debug APK
         run: gradle assembleDebug --stacktrace --no-daemon
 
+      - name: Pack single-dex APK and sign
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          BT=$(ls -d "$SDK"/build-tools/* | tail -1)
+          APK=$(ls build/outputs/apk/debug/*.apk | head -1)
+          mkdir -p out
+          python3 - "$APK" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          out = 'out/noyacg-single-dex.apk'
+          with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(out, 'w') as zout:
+              for i in zin.infolist():
+                  n = i.filename
+                  if n.startswith('META-INF/'):
+                      continue
+                  if n == 'classes.dex':
+                      continue            # 里面只有自动生成的 R 类，丢掉
+                  if n == 'classes2.dex':
+                      zout.writestr('classes.dex', zin.read(n), compress_type=zipfile.ZIP_STORED)
+                      continue
+                  zout.writestr(i, zin.read(n))
+          print('written', out)
+          PY
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey out/noyacg-single-dex.apk
+          "$BT/apksigner" verify --print-certs out/noyacg-single-dex.apk | head -3
+          ls -la out
+
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: noyacg-apk
           path: |
+            out/*.apk
             build/outputs/apk/debug/*.apk
-            build/outputs/logs/*.txt
-            build/reports/**/*.txt
