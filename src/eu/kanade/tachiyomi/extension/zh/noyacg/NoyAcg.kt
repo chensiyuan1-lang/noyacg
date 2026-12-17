@@ -31,7 +31,7 @@ import java.util.Locale
  *
  * 站点是 SPA + JSON API，所有接口都需要登录后的会话 Cookie（HttpOnly）。
  * 账号 / 密码在「扩展设置」中填写，插件会自动 POST /api/login 拿 Cookie，
- * 之后所有请求都走同源 /api/*。
+ * 之后所有请求都走同源 /api/ 下的接口。
  */
 class NoyAcg : HttpSource(), ConfigurableSource {
 
