@@ -455,7 +455,7 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     companion object {
         private const val PAGE_SIZE = 20
         private const val DETAIL_CACHE_TTL = 5 * 60 * 1000L
-        private const val IMAGE_CACHE_MAX_AGE = 7L
+        private const val IMAGE_CACHE_MAX_AGE = 7
         private val COUNT_REGEX = Regex("[?&]count=(\\d+)")
         private const val UA =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
