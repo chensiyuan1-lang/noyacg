@@ -35,6 +35,8 @@ kotlin {
 }
 
 dependencies {
+    compileOnly("org.jetbrains.kotlin:kotlin-stdlib:1.9.24")
+    compileOnly("org.jetbrains:annotations:24.1.0")
     compileOnly("com.github.tachiyomiorg:extensions-lib:1.4.4")
     compileOnly("com.github.inorichi.injekt:injekt-core:d649d37")
     compileOnly("io.reactivex:rxjava:1.3.8")
