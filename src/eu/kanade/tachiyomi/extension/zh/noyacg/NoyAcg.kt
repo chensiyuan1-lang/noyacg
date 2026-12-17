@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.source.model.Page
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.online.HttpSource
+import okhttp3.CacheControl
 import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.Request
@@ -25,6 +26,7 @@ import uy.kohesive.injekt.api.get
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * NoyAcg (noymanga.com) 图源
@@ -49,6 +51,9 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
     @Volatile
     private var loggedIn = false
+
+    // 详情 JSON 内存缓存：详情页 + 章节列表共用一次请求
+    private val detailCache = HashMap<Int, Pair<Long, JSONObject>>()
 
     // region 通用
 
@@ -199,9 +204,21 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
     // region 详情 / 章节
 
-    private fun bookJson(id: Int): JSONObject = JSONObject(
-        call(Request.Builder().url("$apiUrl/v4/book/$id?comment=false").headers(apiHeaders()).build()),
-    )
+    private fun bookJson(id: Int): JSONObject {
+        synchronized(detailCache) {
+            detailCache[id]?.let { (time, json) ->
+                if (System.currentTimeMillis() - time < DETAIL_CACHE_TTL) return json
+            }
+        }
+        val json = JSONObject(
+            call(Request.Builder().url("$apiUrl/v4/book/$id?comment=false").headers(apiHeaders()).build()),
+        )
+        synchronized(detailCache) {
+            if (detailCache.size >= 24) detailCache.clear()
+            detailCache[id] = System.currentTimeMillis() to json
+        }
+        return json
+    }
 
     private fun chapterListOf(id: Int): List<SChapter> {
         val json = bookJson(id)
@@ -230,7 +247,7 @@ class NoyAcg : HttpSource(), ConfigurableSource {
                     val count = c.optInt("count", 0)
                     out.add(
                         SChapter.create().apply {
-                            url = "/reader/$id/$cid"
+                            url = "/reader/$id/$cid?count=$count"
                             name = c.optString("name").ifEmpty { "第${cid}话" } +
                                 if (count > 0) "（${count}P）" else ""
                             chapter_number = (i + 1).toFloat()
@@ -244,9 +261,10 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
         // Mode 0 的单卷本没有章节列表，整本当一章
         if (out.isEmpty()) {
+            val len = json.optJSONObject("book")?.optJSONObject("info")?.optInt("Len", 0) ?: 0
             out.add(
                 SChapter.create().apply {
-                    url = "/reader/$id/0"
+                    url = "/reader/$id/0?count=$len"
                     name = "本篇"
                     chapter_number = 1f
                     date_upload = 0L
@@ -260,21 +278,23 @@ class NoyAcg : HttpSource(), ConfigurableSource {
         val match = READER_REGEX.find(chapter.url) ?: throw Exception("无效的章节地址：${chapter.url}")
         val bid = match.groupValues[1]
         val cid = match.groupValues[2]
-        val json = JSONObject(
-            call(
-                Request.Builder()
-                    .url("$apiUrl/v4/book/detail/$bid/$cid")
-                    .headers(apiHeaders())
-                    .build(),
-            ),
-        )
-        val data = json.optJSONObject("data") ?: throw Exception("无法获取章节图片")
-        val count = data.optInt("count", 0)
-        val mode = data.optInt("mode", 0)
+        // 章节列表里已经带了页数（?count=N），正常情况不用再打一次接口
+        var count = COUNT_REGEX.find(chapter.url)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        if (count <= 0) {
+            val json = JSONObject(
+                call(
+                    Request.Builder()
+                        .url("$apiUrl/v4/book/detail/$bid/$cid")
+                        .headers(apiHeaders())
+                        .build(),
+                ),
+            )
+            count = json.optJSONObject("data")?.optInt("count", 0) ?: 0
+        }
         if (count <= 0) throw Exception("该章节没有可读图片")
-        // Mode 0（单卷本）：https://img.noymanga.com/{bid}/{n}.webp
+        // Mode 0（单卷本，cid=0）：https://img.noymanga.com/{bid}/{n}.webp
         // Mode 1（多章节）：https://img.noymanga.com/{bid}/{cid}/{n}.webp
-        val single = mode == 0 || cid == "0"
+        val single = cid == "0"
         return (1..count).map { n ->
             val url = if (single) "$imgUrl/$bid/$n.webp" else "$imgUrl/$bid/$cid/$n.webp"
             Page(n - 1, url = url)
@@ -307,10 +327,16 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     override fun imageUrlParse(response: Response): String = response.request.url.toString()
 
     // img.noymanga.com 会校验 Referer，缺了直接 403
+    // 同时让同一张图尽量走 OkHttp 磁盘缓存（回翻、重进章节不用重新下）
     override fun imageRequest(page: Page): Request = Request.Builder()
         .url(page.url)
         .tag(page)
         .headers(headers)
+        .cacheControl(
+            CacheControl.Builder()
+                .maxAge(IMAGE_CACHE_MAX_AGE, TimeUnit.DAYS)
+                .build(),
+        )
         .build()
 
     override fun fetchPopularManga(page: Int): Observable<MangasPage> = Observable.fromCallable {
@@ -428,6 +454,9 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
     companion object {
         private const val PAGE_SIZE = 20
+        private const val DETAIL_CACHE_TTL = 5 * 60 * 1000L
+        private const val IMAGE_CACHE_MAX_AGE = 7L
+        private val COUNT_REGEX = Regex("[?&]count=(\\d+)")
         private const val UA =
             "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         private const val PREF_USER = "username"
