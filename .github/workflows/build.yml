@@ -32,9 +32,45 @@ jobs:
       - name: Assemble debug APK
         run: gradle assembleDebug --stacktrace --no-daemon
 
+      - name: Merge dex to single classes.dex and re-sign
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          BT=$(ls -d "$SDK"/build-tools/* | tail -1)
+          APK=$(ls build/outputs/apk/debug/*.apk | head -1)
+          rm -rf dexin dexout out && mkdir -p dexin dexout out
+          unzip -o -q "$APK" 'classes*.dex' -d dexin
+          "$BT/d8" --min-api 21 --lib "$SDK/platforms/android-34/android.jar" --output dexout dexin/*.dex
+          ls -la dexout
+          python3 - "$APK" <<'PY'
+          import sys, zipfile, glob
+          apk = sys.argv[1]
+          dexes = sorted(glob.glob('dexout/*.dex'))
+          out = 'out/noyacg-v5.apk'
+          with zipfile.ZipFile(apk) as zin, zipfile.ZipFile(out, 'w') as zout:
+              for i in zin.infolist():
+                  n = i.filename
+                  if n.startswith('META-INF/'):
+                      continue
+                  if n.endswith('.dex') and n.startswith('classes'):
+                      continue
+                  zout.writestr(i, zin.read(n))
+              for k, d in enumerate(dexes):
+                  name = 'classes.dex' if k == 0 else 'classes%d.dex' % (k + 1)
+                  zout.writestr(name, open(d, 'rb').read(), compress_type=zipfile.ZIP_STORED)
+          print('packed', out, len(dexes), 'dex')
+          PY
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey out/noyacg-v5.apk
+          "$BT/apksigner" verify out/noyacg-v5.apk && echo SIGNED-OK
+          ls -la out
+
       - name: Upload APK
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: noyacg-apk
-          path: build/outputs/apk/debug/*.apk
+          path: |
+            out/*.apk
+            build/outputs/apk/debug/*.apk
