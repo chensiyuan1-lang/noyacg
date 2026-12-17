@@ -35,7 +35,8 @@ kotlin {
 }
 
 dependencies {
-    compileOnly("com.github.tachiyomiorg:extensions-lib:1.4.4")
+    compileOnly("com.github.tachiyomiorg:extensions-lib:1.4.2")
+    compileOnly("com.github.inorichi.injekt:injekt-core:65b0440")
     compileOnly("io.reactivex:rxjava:1.3.8")
     compileOnly("com.squareup.okhttp3:okhttp:4.12.0")
     compileOnly("androidx.preference:preference-ktx:1.2.1")
