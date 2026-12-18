@@ -355,9 +355,18 @@ class NoyAcg : HttpSource(), ConfigurableSource {
             val mode = (filters.find { it is SearchTypeFilter } as? SearchTypeFilter)?.state ?: 0
             val sort = (filters.find { it is SortFilter } as? SortFilter)?.state ?: 0
             val finished = (filters.find { it is StatusFilter } as? StatusFilter)?.state ?: 0
-            val tagGroup = filters.find { it is TagFilter } as? TagFilter
-            val selectedTags = tagGroup?.state?.filter { it.isIncluded() }?.map { it.name }.orEmpty()
+            val selectedTags = filters
+                .filterIsInstance<TagGroup>()
+                .flatMap { it.state }
+                .filter { it.isIncluded() }
+                .map { it.name }
             val useTag = selectedTags.isNotEmpty()
+            val age = (filters.find { it is AgeFilter } as? AgeFilter)?.state ?: 0
+            val adult = when (age) {
+                1 -> "false"
+                2 -> "true"
+                else -> adultMode()
+            }
             val form = FormBody.Builder()
                 .add("value", if (useTag) selectedTags.joinToString(" ") else query)
                 .add("mode", if (useTag) "tag" else arrayOf("default", "tag", "author")[mode.coerceIn(0, 2)])
@@ -368,7 +377,7 @@ class NoyAcg : HttpSource(), ConfigurableSource {
                 .build()
             val request = Request.Builder()
                 .url("$apiUrl/v4/search/fetch")
-                .headers(apiHeaders())
+                .headers(apiHeaders(adult))
                 .post(form)
                 .build()
             parseListing(call(request), page)
@@ -449,19 +458,25 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     // region 过滤条件
 
     override fun getFilterList(): FilterList = FilterList(
-        TagFilter(),
+        AgeFilter(),
+        TagGroup("主题类型", TAGS_THEME),
+        TagGroup("内容特性", TAGS_FEATURE),
+        TagGroup("属性/关系", TAGS_CONTENT),
+        TagGroup("相关作品", TAGS_WORKS),
         SearchTypeFilter(),
         SortFilter(),
         StatusFilter(),
     )
 
-    class TagFilter :
-        Filter.Group<TagTriState>(
-            "标签筛选（可多选，选中后按标签搜索）",
-            TAGS.map { TagTriState(it) },
-        )
+    /** 一级栏目 → 二级标签（勾选=包含，可多选；站点不支持排除，排除状态会被忽略） */
+    class TagGroup(name: String, tags: List<String>) :
+        Filter.Group<TagTriState>(name, tags.map { TagTriState(it) })
 
     class TagTriState(name: String) : Filter.TriState(name)
+
+    /** 年龄分级：覆盖请求头 allow-adult */
+    class AgeFilter :
+        Filter.Select<String>("年龄分级", arrayOf("按扩展设置", "仅全年齢", "仅 R18"))
 
     class SearchTypeFilter :
         Filter.Select<String>("类型", arrayOf("预设", "标签", "作者"))
@@ -489,12 +504,20 @@ class NoyAcg : HttpSource(), ConfigurableSource {
         private const val PREF_HIDE_HOT_ADULT = "hide_hot_adult"
         private val READER_REGEX = Regex("/reader/(\\d+)/(\\d+)")
 
-        // 来自 POST /api/bigtaglist 的站点主标签（去重后写死，避免筛选面板发网络请求）
-        val TAGS = listOf(
-            "純愛", "全彩", "NTR", "偽娘", "扶她", "姐妹", "後宮", "重口", "束縛", "性轉換",
-            "無修正", "單行本", "強姦", "蘿莉", "東方", "原神", "艦C", "原創", "奇幻", "戀愛",
-            "日常", "搞笑", "熱血", "動作", "治癒", "校園", "音樂", "四格", "百合", "懸疑",
-            "科幻",
+        // 二级标签均实测过 mode=tag 有结果（站点主标签来自 POST /api/bigtaglist，作品类为手动验证）
+        val TAGS_THEME = listOf(
+            "純愛", "戀愛", "後宮", "校園", "百合", "治癒", "日常", "搞笑", "四格", "音樂",
+            "奇幻", "科幻", "懸疑", "動作", "熱血", "原創",
+        )
+        val TAGS_FEATURE = listOf(
+            "全彩", "無修正", "單行本", "巨乳", "重口", "束縛", "調教", "催眠",
+        )
+        val TAGS_CONTENT = listOf(
+            "NTR", "強姦", "蘿莉", "偽娘", "扶她", "姐妹", "性轉換",
+        )
+        val TAGS_WORKS = listOf(
+            "原神", "絕區零", "崩壞", "星穹鐵道", "蔚藍檔案", "明日方舟", "東方", "偶像大師",
+            "Fate", "初音", "孤獨搖滾", "迷宮飯", "賽馬娘", "英雄聯盟", "寶可夢", "死神",
         )
     }
 }
