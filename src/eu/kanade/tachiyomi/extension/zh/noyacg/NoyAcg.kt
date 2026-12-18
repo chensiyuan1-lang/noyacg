@@ -456,10 +456,12 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     )
 
     class TagFilter :
-        Filter.Group<Filter.TriState>(
+        Filter.Group<TagTriState>(
             "标签筛选（可多选，选中后按标签搜索）",
-            TAGS.map { Filter.TriState(it) },
+            TAGS.map { TagTriState(it) },
         )
+
+    class TagTriState(name: String) : Filter.TriState(name)
 
     class SearchTypeFilter :
         Filter.Select<String>("类型", arrayOf("预设", "标签", "作者"))
