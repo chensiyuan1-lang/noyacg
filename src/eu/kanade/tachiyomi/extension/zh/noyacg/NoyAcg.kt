@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
+import androidx.preference.SwitchPreferenceCompat
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -64,10 +65,10 @@ class NoyAcg : HttpSource(), ConfigurableSource {
 
     private fun adultMode(): String = preferences.getString(PREF_ADULT, "both") ?: "both"
 
-    private fun apiHeaders(): Headers {
+    private fun apiHeaders(adult: String = adultMode()): Headers {
         val builder = headers.newBuilder()
             .add("Accept", "application/json, text/plain, */*")
-            .add("allow-adult", adultMode())
+            .add("allow-adult", adult)
         preferences.getString(PREF_COOKIE, "").orEmpty().trim().takeIf { it.isNotEmpty() }?.let {
             builder.add("Cookie", it)
         }
@@ -192,9 +193,11 @@ class NoyAcg : HttpSource(), ConfigurableSource {
             .add("type", type)
             .add("page", page.toString())
             .build()
+        // 设置里勾了「热门不显示 R18」时，排行榜单独用 allow-adult=false（服务端只返回全年龄）
+        val adult = if (preferences.getBoolean(PREF_HIDE_HOT_ADULT, false)) "false" else adultMode()
         val request = Request.Builder()
             .url("$apiUrl/readLeaderboard")
-            .headers(apiHeaders())
+            .headers(apiHeaders(adult))
             .post(form)
             .build()
         return parseListing(call(request), page)
@@ -352,9 +355,12 @@ class NoyAcg : HttpSource(), ConfigurableSource {
             val mode = (filters.find { it is SearchTypeFilter } as? SearchTypeFilter)?.state ?: 0
             val sort = (filters.find { it is SortFilter } as? SortFilter)?.state ?: 0
             val finished = (filters.find { it is StatusFilter } as? StatusFilter)?.state ?: 0
+            val tagGroup = filters.find { it is TagFilter } as? TagFilter
+            val selectedTags = tagGroup?.state?.filter { it.isIncluded() }?.map { it.name }.orEmpty()
+            val useTag = selectedTags.isNotEmpty()
             val form = FormBody.Builder()
-                .add("value", query)
-                .add("mode", arrayOf("default", "tag", "author")[mode.coerceIn(0, 2)])
+                .add("value", if (useTag) selectedTags.joinToString(" ") else query)
+                .add("mode", if (useTag) "tag" else arrayOf("default", "tag", "author")[mode.coerceIn(0, 2)])
                 .add("sort", arrayOf("", "views", "favorites", "rating")[sort.coerceIn(0, 3)])
                 .add("type", "book")
                 .add("page", page.toString())
@@ -421,6 +427,13 @@ class NoyAcg : HttpSource(), ConfigurableSource {
             setDefaultValue("both")
         }.also(screen::addPreference)
 
+        SwitchPreferenceCompat(screen.context).apply {
+            key = PREF_HIDE_HOT_ADULT
+            title = "热门榜不显示 R18"
+            summary = "开启后「热门」（阅读排行榜）只返回全年齢内容"
+            setDefaultValue(false)
+        }.also(screen::addPreference)
+
         ListPreference(screen.context).apply {
             key = PREF_LEADERBOARD
             title = "热门榜"
@@ -436,10 +449,17 @@ class NoyAcg : HttpSource(), ConfigurableSource {
     // region 过滤条件
 
     override fun getFilterList(): FilterList = FilterList(
+        TagFilter(),
         SearchTypeFilter(),
         SortFilter(),
         StatusFilter(),
     )
+
+    class TagFilter :
+        Filter.Group<Filter.TriState>(
+            "标签筛选（可多选，选中后按标签搜索）",
+            TAGS.map { Filter.TriState(it) },
+        )
 
     class SearchTypeFilter :
         Filter.Select<String>("类型", arrayOf("预设", "标签", "作者"))
@@ -464,7 +484,16 @@ class NoyAcg : HttpSource(), ConfigurableSource {
         private const val PREF_COOKIE = "cookie"
         private const val PREF_ADULT = "adult"
         private const val PREF_LEADERBOARD = "leaderboard"
+        private const val PREF_HIDE_HOT_ADULT = "hide_hot_adult"
         private val READER_REGEX = Regex("/reader/(\\d+)/(\\d+)")
+
+        // 来自 POST /api/bigtaglist 的站点主标签（去重后写死，避免筛选面板发网络请求）
+        val TAGS = listOf(
+            "純愛", "全彩", "NTR", "偽娘", "扶她", "姐妹", "後宮", "重口", "束縛", "性轉換",
+            "無修正", "單行本", "強姦", "蘿莉", "東方", "原神", "艦C", "原創", "奇幻", "戀愛",
+            "日常", "搞笑", "熱血", "動作", "治癒", "校園", "音樂", "四格", "百合", "懸疑",
+            "科幻",
+        )
     }
 }
 
